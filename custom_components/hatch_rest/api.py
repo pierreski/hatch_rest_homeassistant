@@ -106,7 +106,7 @@ class PyHatchBabyRestAsync:
             BleakConnectionError,
             Exception,  # noqa: BLE001
         ) as e:
-            _LOGGER.warning("Exception during _client_connect -- %r", e)
+            _LOGGER.debug("Exception during _client_connect -- %r", e)
             client = None
 
         async with self._connection_cv:
@@ -134,7 +134,7 @@ class PyHatchBabyRestAsync:
                 BleakConnectionError,
                 Exception,  # noqa: BLE001
             ) as e:
-                _LOGGER.warning("Exception during _client_disconnect -- %r", e)
+                _LOGGER.debug("Exception during _client_disconnect -- %r", e)
         else:
             _LOGGER.debug(
                 "self._client = %s and self._running_tasks = %d, cannot currently disconnect",
@@ -155,8 +155,13 @@ class PyHatchBabyRestAsync:
         self._set_active_operations(1)
         await self._client_connect()
 
+        if self._client is None or not self._client.is_connected:
+            _LOGGER.debug("Not connected, skipping command %s", command)
+            self._set_active_operations(-1)
+            return
+
         try:
-            await self._client.write_gatt_char(  # pyright: ignore[reportOptionalMemberAccess]
+            await self._client.write_gatt_char(
                 char_specifier=CHAR_TX,
                 data=bytearray(command, "utf-8"),
                 response=True,
@@ -169,7 +174,7 @@ class PyHatchBabyRestAsync:
             BleakConnectionError,
             Exception,  # noqa: BLE001
         ) as e:
-            _LOGGER.warning("Exception during _send_command -- %r", e)
+            _LOGGER.debug("Exception during _send_command -- %r", e)
 
         self._set_active_operations(-1)
         # seemingly need some time for Hatch Rest to "catch up"
@@ -183,8 +188,8 @@ class PyHatchBabyRestAsync:
                 monotonic() - start,  # pyright: ignore[reportPossiblyUnboundVariable]
             )
 
-    async def refresh_data(self):
-        """Refresh data from Hatch Rest device."""
+    async def refresh_data(self) -> bool:
+        """Refresh data from Hatch Rest device. Return True on success."""
         if log_timing := _LOGGER.isEnabledFor(logging.DEBUG):
             start = monotonic()
             _LOGGER.debug("Started refresh_data at %s", datetime.now().isoformat())
@@ -192,11 +197,20 @@ class PyHatchBabyRestAsync:
         self._set_active_operations(1)
         await self._client_connect()
 
+        if self._client is None or not self._client.is_connected:
+            _LOGGER.debug("Not connected, skipping refresh_data")
+            self._set_active_operations(-1)
+            return False
+
+        success = False
         try:
-            raw_char_read = await self._client.read_gatt_char(CHAR_FEEDBACK)  # pyright: ignore[reportOptionalMemberAccess]
+            raw_char_read = await self._client.read_gatt_char(CHAR_FEEDBACK)
             _LOGGER.debug("Raw char read from refresh_data: %s", raw_char_read)
 
             response = [hex(x) for x in raw_char_read]
+
+            if len(response) < 15:
+                raise ValueError(f"short response: {len(response)} bytes")
 
             # Make sure the data is where we think it is
             _assert_value(response, 5, "0x43")  # color
@@ -220,6 +234,7 @@ class PyHatchBabyRestAsync:
             _LOGGER.debug("refresh_data volume: %s", self.volume)
             self.power = power
             _LOGGER.debug("refresh_data power: %s", self.power)
+            success = True
 
         except (
             BleakNotFoundError,
@@ -228,7 +243,7 @@ class PyHatchBabyRestAsync:
             BleakConnectionError,
             Exception,  # noqa: BLE001
         ) as e:
-            _LOGGER.warning("Exception during refresh_data -- %r", e)
+            _LOGGER.debug("Exception during refresh_data -- %r", e)
 
         self._set_active_operations(-1)
         await self._client_disconnect()
@@ -239,6 +254,7 @@ class PyHatchBabyRestAsync:
                 datetime.now().isoformat(),
                 monotonic() - start,  # pyright: ignore[reportPossiblyUnboundVariable]
             )
+        return success
 
     async def turn_power_on(self):
         """Power on the Hatch Rest device."""
