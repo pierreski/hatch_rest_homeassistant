@@ -63,6 +63,10 @@ class PyHatchBabyRestAsync:
             self._active_operations -= 1
         _LOGGER.debug("self._active_operations = %d", self._active_operations)
 
+    @property
+    def _is_connected(self) -> bool:
+        return self._client is not None and self._client.is_connected
+
     def _client_disconnected(self, client: BleakClientWithServiceCache) -> None:
         """Callback for when the client disconnects."""
         _LOGGER.debug("API client has successfully disconnected")
@@ -155,7 +159,7 @@ class PyHatchBabyRestAsync:
         self._set_active_operations(1)
         await self._client_connect()
 
-        if self._client is None or not self._client.is_connected:
+        if not self._is_connected:
             _LOGGER.debug("Not connected, skipping command %s", command)
             self._set_active_operations(-1)
             return
@@ -197,7 +201,7 @@ class PyHatchBabyRestAsync:
         self._set_active_operations(1)
         await self._client_connect()
 
-        if self._client is None or not self._client.is_connected:
+        if not self._is_connected:
             _LOGGER.debug("Not connected, skipping refresh_data")
             self._set_active_operations(-1)
             return False
@@ -224,16 +228,13 @@ class PyHatchBabyRestAsync:
 
             power = not bool(int("11000000", 2) & int(response[14], 16))
 
+            # Assign only after the whole response parses, so a bad
+            # response cannot leave half-updated cached state.
             self.color = (red, green, blue)
-            _LOGGER.debug("refresh_data color: %s", self.color)
             self.brightness = brightness
-            _LOGGER.debug("refresh_data brightness: %s", self.brightness)
             self.sound = sound
-            _LOGGER.debug("refresh_data sound: %s", self.sound)
             self.volume = volume
-            _LOGGER.debug("refresh_data volume: %s", self.volume)
             self.power = power
-            _LOGGER.debug("refresh_data power: %s", self.power)
             success = True
 
         except (

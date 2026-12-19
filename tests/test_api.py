@@ -359,3 +359,56 @@ class TestSystemSimulation:
         assert eden._active_operations == 0
         assert wesley._active_operations == 0
         assert not [r for r in caplog.records if r.levelno >= logging.WARNING]
+
+
+class TestRefreshReturnValue:
+    """refresh_data reports success and never half-updates state."""
+
+    @pytest.fixture
+    def api(self, mock_ble_device: BLEDevice) -> PyHatchBabyRestAsync:
+        return PyHatchBabyRestAsync(mock_ble_device)
+
+    @pytest.mark.asyncio
+    async def test_refresh_success_returns_true(self, api: PyHatchBabyRestAsync):
+        raw = bytearray(
+            [0, 0, 0, 0, 0, 0x43, 255, 128, 64, 100, 0x53, 5, 100, 0x50, 0]
+        )
+        mock_client = AsyncMock()
+        mock_client.is_connected = True
+        mock_client.read_gatt_char = AsyncMock(return_value=raw)
+        api._client = mock_client
+        with patch.object(api, "_client_connect", new_callable=AsyncMock):
+            with patch.object(api, "_client_disconnect", new_callable=AsyncMock):
+                assert await api.refresh_data() is True
+
+    @pytest.mark.asyncio
+    async def test_bad_response_leaves_state_untouched(
+        self, api: PyHatchBabyRestAsync
+    ):
+        api.color = (1, 2, 3)
+        api.power = True
+        # Valid markers, invalid sound value (0xFF) late in the parse.
+        raw = bytearray(
+            [0, 0, 0, 0, 0, 0x43, 9, 9, 9, 9, 0x53, 0xFF, 9, 0x50, 0]
+        )
+        mock_client = AsyncMock()
+        mock_client.is_connected = True
+        mock_client.read_gatt_char = AsyncMock(return_value=raw)
+        api._client = mock_client
+        with patch.object(api, "_client_connect", new_callable=AsyncMock):
+            with patch.object(api, "_client_disconnect", new_callable=AsyncMock):
+                assert await api.refresh_data() is False
+        assert api.color == (1, 2, 3)
+        assert api.power is True
+
+    @pytest.mark.asyncio
+    async def test_skipped_command_does_not_refresh(
+        self, api: PyHatchBabyRestAsync
+    ):
+        api._client = None
+        with patch.object(api, "_client_connect", new_callable=AsyncMock):
+            with patch.object(
+                api, "refresh_data", new_callable=AsyncMock
+            ) as mock_refresh:
+                await api._send_command("SI01")
+        mock_refresh.assert_not_called()
